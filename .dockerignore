@@ -1,0 +1,8 @@
+*
+!codename_hermes/
+!codename_hermes/*.py
+!runner/
+!runner/hermes_runner.py
+!compose.yaml
+!README.md
+!requirements.txt

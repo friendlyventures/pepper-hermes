@@ -1,0 +1,62 @@
+name: Test and publish Hermes bridge
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+env:
+  HERMES_HOST: example.invalid
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: docker compose config --quiet
+      - run: docker build --tag bridge:check .
+      - name: Test packaged bridge and remote runner offline
+        run: |
+          for suite in tests runner; do
+            docker run --rm --network none --read-only --tmpfs /tmp:mode=1777,exec,nosuid,nodev,size=48m \
+              -v "$PWD/$suite:/suite:ro" --entrypoint python bridge:check -m unittest discover -s /suite -v
+          done
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check release version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(docker compose config --images)" = "ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish tested images
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image:$version" --tag "$image:latest" \
+            --metadata-file "$RUNNER_TEMP/manifest.json" --push .
+          jq -r '."containerimage.digest"' "$RUNNER_TEMP/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        run: docker logout ghcr.io

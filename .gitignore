@@ -1,0 +1,13 @@
+.env*
+private/
+state/
+*.db*
+*.key
+id_ed25519*
+worker.env
+*.pem
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.DS_Store

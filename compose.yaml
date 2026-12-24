@@ -1,0 +1,26 @@
+services:
+  worker:
+    image: ghcr.io/friendlyventures/codename-hermes:1.0.0
+    environment:
+      HERMES_HOST: ${HERMES_HOST:?Set the private hostname of the Hermes host}
+      HERMES_USER: ${HERMES_USER:-ubuntu}
+      HERMES_PORT: ${HERMES_PORT:-22}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777,noexec,nosuid,nodev,size=32m"]
+    volumes:
+      - type: bind
+        source: ./private
+        target: /private
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./state
+        target: /state
+        bind:
+          create_host_path: false
