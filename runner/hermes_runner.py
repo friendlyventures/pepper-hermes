@@ -23,8 +23,8 @@ import time
 from uuid import UUID
 
 HOME = Path.home()
-SESSION = HOME / ".config/codename-hermes/session"
-STATE = HOME / ".local/state/codename-hermes/runner"
+SESSION = HOME / ".config/pepper-hermes/session"
+STATE = HOME / ".local/state/pepper-hermes/runner"
 AGENT = HOME / ".local/bin/hermes"
 AUTH = HOME / ".hermes/auth.json"
 MAX_INPUT = 393216
@@ -104,7 +104,7 @@ async def ask(session, text, photo, directory):
     resend = ("If asked to return this same photo unchanged, include MEDIA:input.jpg "
               "on its own line instead of copying the file. " if photo else "")
     prompt = (
-        "Codename owner DM. Reply normally. For a generated image, export one new "
+        "Pepper owner DM. Reply normally. For a generated image, export one new "
         f"JPEG or PNG to {directory}/reply.jpg or {directory}/reply.png and include "
         "just MEDIA:reply.jpg or MEDIA:reply.png on its own line in your final answer. "
         + resend + "Never expose internal paths.\n\n" + (text or "Describe this image.")

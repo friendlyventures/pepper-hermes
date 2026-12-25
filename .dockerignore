@@ -1,6 +1,6 @@
 *
-!codename_hermes/
-!codename_hermes/*.py
+!pepper_hermes/
+!pepper_hermes/*.py
 !runner/
 !runner/hermes_runner.py
 !compose.yaml

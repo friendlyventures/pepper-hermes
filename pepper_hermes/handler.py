@@ -1,4 +1,4 @@
-"""Durable owner-only handoff from the authenticated Codename stream to Hermes."""
+"""Durable owner-only handoff from the authenticated Pepper stream to Hermes."""
 
 import asyncio
 import base64

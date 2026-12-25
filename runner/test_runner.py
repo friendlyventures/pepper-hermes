@@ -24,7 +24,7 @@ assert "-c" in sys.argv and sys.argv[sys.argv.index("-c")+1] == "private-test"
 assert sys.argv[sys.argv.index("--query-file")+1] == "-"
 assert "SSH_ORIGINAL_COMMAND" not in os.environ
 prompt = sys.stdin.read()
-assert prompt.startswith("Codename owner DM.")
+assert prompt.startswith("Pepper owner DM.")
 assert prompt.split("\n\n", 1)[1] not in sys.argv
 with (home / "calls").open("a") as fp:
     fp.write("called\n")
@@ -71,8 +71,8 @@ class RunnerTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
-        self.state = self.home / ".local/state/codename-hermes/runner"
-        session = self.home / ".config/codename-hermes/session"
+        self.state = self.home / ".local/state/pepper-hermes/runner"
+        session = self.home / ".config/pepper-hermes/session"
         session.parent.mkdir(parents=True)
         session.write_text("private-test\n")
         agent = self.home / ".local/bin/hermes"

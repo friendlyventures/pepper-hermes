@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 
-from codename_hermes import wire
+from pepper_hermes import wire
 
 
 EVENT = dict(type="event", kind="dm", owner=True, text="Hello", messageId="m", senderId="s",
@@ -42,15 +42,21 @@ class Transport(unittest.IsolatedAsyncioTestCase):
     async def test_pins_checked_before_token_then_before_events(self):
         peer = Mock()
         peer.to_bytes.return_value = b"peer"
-        conn = Mock(open_bi=AsyncMock(), alpn=lambda: wire.ALPN)
+        conn = Mock(open_bi=AsyncMock(), alpn=lambda: b"pepper/bot/1")
         with self.assertRaises(wire.WireError):
             await self.worker.session(conn, peer, "bot", {})
         conn.open_bi.assert_not_called()
         conn.remote_id.return_value = peer
+        conn.alpn = lambda: b"pepper/device/1"
+        with self.assertRaises(wire.WireError):
+            await self.worker.session(conn, peer, "bot", {"type": "auth", "token": "demo"})
+        conn.open_bi.assert_not_called()
+        conn.alpn = lambda: b"pepper/bot/1"
         pipe = Pipe(dict(type="ready", botId="other", capabilities=list(CAPS)), EVENT)
         conn.open_bi.return_value = Mock(send=lambda: pipe, recv=lambda: pipe)
         with self.assertRaises(wire.WireError):
             await self.worker.session(conn, peer, "bot", {})
+        conn.open_bi.assert_awaited_once()
         self.handler.accept.assert_not_called()
 
     async def test_only_owner_dms_can_trigger_reads_or_agent(self):
@@ -123,5 +129,5 @@ class Transport(unittest.IsolatedAsyncioTestCase):
 
     def test_invalid_override_never_falls_back_to_default_relays(self):
         for url in ("", "http://localhost/", "https://a@b/", "https://one.test/,", "https://a/?x"):
-            with patch.dict(os.environ, CODENAME_RELAY_URLS=url), self.assertRaises(wire.WireError):
+            with patch.dict(os.environ, PEPPER_RELAY_URLS=url), self.assertRaises(wire.WireError):
                 wire._relays()

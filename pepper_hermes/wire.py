@@ -1,4 +1,4 @@
-"""One authenticated consumer of Codename's owner-only bot protocol."""
+"""One authenticated consumer of Pepper's owner-only bot protocol."""
 
 import asyncio
 import base64
@@ -16,7 +16,7 @@ from uuid import UUID
 import iroh
 from PIL import Image
 
-ALPN = b"codename/bot/1"
+ALPN = b"pepper/bot/1"
 RELAYS = ("https://use1-1.relay.n0.iroh.link./", "https://usw1-1.relay.n0.iroh.link./")
 FRAME_LIMIT = 65536
 MAX_JPEG = 393216
@@ -36,7 +36,7 @@ class InvalidJPEG(WireError):
 
 
 def _relays():
-    override = os.getenv("CODENAME_RELAY_URLS")
+    override = os.getenv("PEPPER_RELAY_URLS")
     if override is None:
         return list(RELAYS)
     urls = [part.strip() for part in override.split(",")]
@@ -56,7 +56,7 @@ def _relays():
             if parts.netloc.lower() != authority or "%" in authority:
                 raise ValueError
     except ValueError:
-        raise WireError("Invalid CODENAME_RELAY_URLS") from None
+        raise WireError("Invalid PEPPER_RELAY_URLS") from None
     return urls
 
 
@@ -319,7 +319,7 @@ class _Worker:
             caps = set(caps)
             if not {"ack", "reply", "notify", "reactions", "ownerPhotos", "photo"} <= caps:
                 raise WireError("Node lacks required capabilities")
-        LOG.info("Codename connected")
+        LOG.info("Pepper connected")
         self.connection(True)
         try:
             async with aclosing(stream.frames):
@@ -371,7 +371,7 @@ async def run(node_id: str, bot_id: str, token: str, handler):
                     if clock() - started > 60:
                         delay = 1
             except (iroh.IrohError, ConnectionError, TimeoutError):
-                LOG.warning("Codename connection interrupted or busy, reconnecting")
+                LOG.warning("Pepper connection interrupted or busy, reconnecting")
                 await asyncio.sleep(random.uniform(delay / 2, delay))
                 delay = min(delay * 2, 60)
     finally:

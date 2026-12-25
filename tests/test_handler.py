@@ -12,8 +12,8 @@ from uuid import uuid4
 
 from PIL import Image
 
-from codename_hermes.__main__ import credentials, healthy
-from codename_hermes.handler import Handler, format_result, invoke, ssh_command
+from pepper_hermes.__main__ import credentials, healthy
+from pepper_hermes.handler import Handler, format_result, invoke, ssh_command
 
 
 def dm(**changes):
@@ -69,7 +69,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(output.getexif())
         self.assertIsNone(h.db.execute("SELECT jpeg FROM turns").fetchone()[0])
         h.db.close()
-        with patch("codename_hermes.handler.invoke") as runner:
+        with patch("pepper_hermes.handler.invoke") as runner:
             for _ in range(2):
                 retry = self.open()
                 retry.accept(event, photo)
@@ -101,7 +101,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
             return {"error": "login_required"}
 
-        with patch("codename_hermes.handler.invoke", side_effect=runner) as run:
+        with patch("pepper_hermes.handler.invoke", side_effect=runner) as run:
             task = asyncio.create_task(h.respond(event))
             await asyncio.wait_for(started.wait(), 1)
             self.assertTrue(h.typing(event))
@@ -122,7 +122,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_feedback_and_access_checks_never_start_agent(self):
         h = self.handler
-        with patch("codename_hermes.handler.invoke", new_callable=AsyncMock) as runner:
+        with patch("pepper_hermes.handler.invoke", new_callable=AsyncMock) as runner:
             for event in (dm(owner=1), dm(kind="group"), dm(kind="reaction")):
                 with self.assertRaises(ValueError):
                     h.accept(event, None)
@@ -156,7 +156,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     def test_private_config_and_ssh_destination(self):
         env = self.state / "worker.env"
-        env.write_text(f"CODENAME_NODE_ID={'0' * 64}\nCODENAME_BOT_ID={'1' * 64}\nCODENAME_BOT_TOKEN=demo==")
+        env.write_text(f"PEPPER_NODE_ID={'0' * 64}\nPEPPER_BOT_ID={'1' * 64}\nPEPPER_BOT_TOKEN=demo==")
         key = self.state / "id_ed25519"
         key.write_text("test")
         key.chmod(0o600)
@@ -168,6 +168,9 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             credentials(self.state)
         env.chmod(0o600)
         self.assertEqual(credentials(self.state)[2], "demo==")
+        env.write_text(env.read_text() + "\nPEPPER_RELAY_URL=https://private.invalid/")
+        with self.assertRaises(ValueError):
+            credentials(self.state)
         with self.assertRaises(ValueError):
             ssh_command(self.state, "-oProxyCommand=bad", "demo", 22)
         cmd = ssh_command(self.state, "test.invalid", "demo", 22)

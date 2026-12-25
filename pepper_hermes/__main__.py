@@ -27,20 +27,22 @@ def credentials(private: Path):
         if name != "known_hosts" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
             raise ValueError("private files require owner-only access")
     values = {}
+    allowed = {"PEPPER_NODE_ID", "PEPPER_BOT_ID", "PEPPER_BOT_TOKEN", "PEPPER_RELAY_URLS"}
     for line in (private / "worker.env").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         key, sep, value = line.partition("=")
-        if not sep or key in values or not value or value != value.strip():
+        # A stale or misspelled relay key must never select the public defaults.
+        if not sep or key not in allowed or key in values or not value or value != value.strip():
             raise ValueError("invalid worker settings")
         values[key] = value
-    node = values["CODENAME_NODE_ID"]
-    bot = values["CODENAME_BOT_ID"]
+    node = values["PEPPER_NODE_ID"]
+    bot = values["PEPPER_BOT_ID"]
     if not all(re.fullmatch("[a-f0-9]{64}", key) for key in (node, bot)):
         raise ValueError("invalid pin")
-    if "CODENAME_RELAY_URLS" in values:
-        os.environ["CODENAME_RELAY_URLS"] = values["CODENAME_RELAY_URLS"]
-    return node, bot, values["CODENAME_BOT_TOKEN"]
+    if "PEPPER_RELAY_URLS" in values:
+        os.environ["PEPPER_RELAY_URLS"] = values["PEPPER_RELAY_URLS"]
+    return node, bot, values["PEPPER_BOT_TOKEN"]
 
 
 def healthy(state: Path) -> bool:
