@@ -16,10 +16,11 @@ from uuid import UUID
 import iroh
 from PIL import Image
 
+from .handler import PHOTO_LIMIT, PNG
+
 ALPN = b"pepper/bot/1"
 RELAYS = ("https://use1-1.relay.n0.iroh.link./", "https://usw1-1.relay.n0.iroh.link./")
 FRAME_LIMIT = 65536
-MAX_JPEG = 393216
 CHUNK = 32768
 HEARTBEAT = 15
 TYPING_INTERVAL = 3
@@ -31,7 +32,7 @@ class WireError(RuntimeError):
     """Fatal configuration or protocol error. Never include frame contents."""
 
 
-class InvalidJPEG(WireError):
+class InvalidPhoto(WireError):
     """Bytes verified against the node but unsuitable for processing."""
 
 
@@ -105,19 +106,28 @@ def _hex(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
 
 
-def _jpeg(raw, descriptor=None):
-    if not 0 < len(raw) <= MAX_JPEG:
-        raise InvalidJPEG("Invalid JPEG length")
-    if not raw.startswith(b"\xff\xd8\xff") or not raw.endswith(b"\xff\xd9"):
-        raise InvalidJPEG("Invalid JPEG envelope")
+def _validate_photo(raw, descriptor=None, *, photo_png=False):
+    if not 0 < len(raw) <= PHOTO_LIMIT:
+        raise InvalidPhoto("Invalid photo length")
+    if raw.startswith(PNG) and photo_png:
+        if not raw.endswith(b"\0\0\0\0IEND\xaeB\x60\x82"):
+            raise InvalidPhoto("Invalid PNG envelope")
+        fmt = "PNG"
+    elif raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9"):
+        fmt = "JPEG"
+    else:
+        raise InvalidPhoto("Invalid photo envelope")
     try:
-        with Image.open(io.BytesIO(raw), formats=["JPEG"]) as image:
+        with Image.open(io.BytesIO(raw), formats=[fmt]) as image:
             if max(image.size) > 1600 or (descriptor and image.size != (
                     descriptor["width"], descriptor["height"])):
-                raise InvalidJPEG("Invalid JPEG dimensions")
+                raise InvalidPhoto("Invalid photo dimensions")
             image.load()
+            if fmt == "PNG" and (image.mode != "RGBA" or image.info or image.is_animated
+                                 or image.getchannel("A").getextrema()[0] == 255):
+                raise InvalidPhoto("Invalid transparent PNG")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        raise InvalidJPEG("Invalid JPEG") from None
+        raise InvalidPhoto("Invalid photo") from None
 
 
 def _owner_kind(event):
@@ -194,7 +204,7 @@ class _Stream:
         if (not isinstance(meta, dict) or set(meta) != {"width", "height", "size", "sha256"}
                 or not _hex(meta["sha256"]) or any(
                     type(meta[k]) is not int or not 0 < meta[k] <= limit
-                    for k, limit in (("width", 1600), ("height", 1600), ("size", MAX_JPEG)))):
+                    for k, limit in (("width", 1600), ("height", 1600), ("size", PHOTO_LIMIT)))):
             raise WireError("Invalid photo descriptor")
         raw = bytearray()
         for offset in range(0, meta["size"], CHUNK):
@@ -209,24 +219,29 @@ class _Stream:
             raw.extend(chunk)
         if hashlib.sha256(raw).hexdigest() != meta["sha256"]:
             raise WireError("Photo integrity failure")
-        _jpeg(raw, meta)
+        _validate_photo(raw, meta)
         return bytes(raw)
 
-    async def publish(self, event_id, answers):
+    async def publish(self, event_id, answers, *, photo_png=False):
         key = hashlib.sha256(event_id.encode()).hexdigest()
-        for index, (text, jpeg) in enumerate(answers):
-            if len(text.encode()) > 4000 or not (text.strip() or jpeg):
+        for index, (text, photo) in enumerate(answers):
+            if len(text.encode()) > 4000 or not (text.strip() or photo):
                 raise WireError("Invalid reply length")
             request_id = f"{key}.{index}" if index else key
             ids = {"requestId": request_id}
             if not index:
                 ids["eventId"] = event_id
             frame = dict(type="notify" if index else "reply", text=text, **ids)
-            if jpeg is not None:
-                _jpeg(jpeg)
-                frame["photoSha256"] = hashlib.sha256(jpeg).hexdigest()
-                for offset in range(0, len(jpeg), CHUNK):
-                    part = jpeg[offset:offset + CHUNK]
+            if photo is not None:
+                if photo.startswith(PNG) and not photo_png:
+                    # The reply is already journaled and may have been sent.
+                    # Never reuse a request ID with a different digest.
+                    LOG.warning("Waiting for photoPng support to replay a pending reply")
+                    raise ConnectionError("PNG support unavailable")
+                _validate_photo(photo, photo_png=photo_png)
+                frame["photoSha256"] = hashlib.sha256(photo).hexdigest()
+                for offset in range(0, len(photo), CHUNK):
+                    part = photo[offset:offset + CHUNK]
                     await self.request(
                         dict(type="photo", requestId=request_id, offset=offset,
                              data=base64.b64encode(part).decode("ascii")),
@@ -250,10 +265,11 @@ class _Worker:
             await asyncio.gather(self.turn, return_exceptions=True)
             self.turn = self.event = None
 
-    async def _respond(self, stream, event, can_type):
+    async def _respond(self, stream, event, caps):
+        can_type = {"delivery", "typing"} <= caps
         if self.turn is None:
             self.event = event
-            self.turn = asyncio.create_task(self.handler.respond(event))
+            self.turn = asyncio.create_task(self.handler.respond(event, photo_png="photoPng" in caps))
             await asyncio.sleep(0)
         # asyncio.wait lets the agent finish across transient disconnects.
         # Never advertise typing while queued, waiting for login or replaying.
@@ -293,15 +309,15 @@ class _Worker:
                 await self.close()
             try:
                 photo = await stream.photo(event_id, event["photo"]) if "photo" in event else None
-            except InvalidJPEG:
+            except InvalidPhoto:
                 await stream.publish(event_id, [("I couldn’t read that image. Please resend as a JPEG.", None)])
             else:
                 self.handler.accept(event, photo)
                 if "delivery" in caps:
                     delivery = dict(type="delivered", eventId=event_id)
                     await stream.request(delivery, "delivered", eventId=event_id)
-                answers = await self._respond(stream, event, {"delivery", "typing"} <= caps)
-                await stream.publish(event_id, answers)
+                answers = await self._respond(stream, event, caps)
+                await stream.publish(event_id, answers, photo_png="photoPng" in caps)
                 self.handler.complete(event)
                 self.turn = self.event = None
         # Untrusted senders and groups get an acknowledgement only.

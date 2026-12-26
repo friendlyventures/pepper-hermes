@@ -6,7 +6,8 @@ Chat privately with your own Hermes Agent from Pepper. The bridge accepts only t
 
 - The container connects outbound. It pins the Pepper node and bot identities and requires a verified SSH host key. It does not listen on a public port.
 - Text and owner photos are committed to SQLite before delivery is confirmed. The bridge refreshes typing during work. A reply is threaded to the original message. Text beyond 4,000 UTF-8 bytes continues as private owner alerts.
-- Send one JPEG at a time, optionally with a caption. Pepper limits photos to 393,216 bytes and 1,600 pixels per side. The runner accepts one JPEG or PNG export per answer up to 5 MiB. The bridge scales it to fit and removes metadata. Photo understanding depends on your Hermes model and vision setup.
+- Send one photo at a time, optionally with a caption. Hermes receives a JPEG copy. Photo understanding depends on your model and vision setup.
+- Hermes can reply with one JPEG or static PNG up to 5 MiB. The bridge removes metadata and fits the image within 384 KiB and 1,600 pixels per side. Opaque images use JPEG. Transparent images keep their alpha channel as PNG when the node advertises `photoPng`. On older nodes, the reply explains why the image couldn’t be sent.
 - Reactions update local feedback without running Hermes. Group messages and guests never reach the runner.
 - The remote command takes one turn on standard input, forwards only the final answer and optional image, and binds every request to a fixed local session. Treat the bridge key like access to your agent. The agent can use its configured tools. Restrict the agent's privileges accordingly.
 
@@ -17,8 +18,8 @@ Use a Pepper node with the `pepper/bot/1` protocol. In **Manage node → Bots**,
 On the container host, extract the matching runner and example Compose file from the image.
 
 ```sh
-docker pull ghcr.io/friendlyventures/pepper-hermes:1.0.0
-docker create --name hermes-setup ghcr.io/friendlyventures/pepper-hermes:1.0.0
+docker pull ghcr.io/friendlyventures/pepper-hermes:1.1.0
+docker create --name hermes-setup ghcr.io/friendlyventures/pepper-hermes:1.1.0
 docker cp hermes-setup:/opt/setup/. .
 docker rm hermes-setup
 mkdir -m 700 private state
@@ -73,6 +74,7 @@ Restore these files with their original ownership and permissions for the same b
 ## Operate
 
 - Health checks indicate an authenticated Pepper session. Verify the full path by sending a private message and a test photo. Confirm the reply appears in the same chat.
+- Upgrade the node before the bridge. If a node loses `photoPng` while a PNG reply is awaiting confirmation, the bridge waits for support to return and retries the exact saved bytes. Restore node support to resume delivery. Keep the existing journal and runner cache.
 - To see feedback, run `docker compose exec worker python -m pepper_hermes feedback`. The latest 100 active reactions from the last 30 days are available.
 - If the model needs a login, reauthenticate on the Hermes host. For OpenAI Codex, use `~/.local/bin/hermes auth add openai-codex --type oauth`. A turn paused before tool execution can resume after the auth file changes. When a turn may already have used tools, check its effect before asking again.
 - Protect both state directories. The worker retains replay data for 26 hours and clears input when it commits a response. The runner keeps a bounded retry cache in `~/.local/state/pepper-hermes/runner` and prunes two-day-old entries on use. Hermes manages its own history separately. Use fresh state for a new bot.

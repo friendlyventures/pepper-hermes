@@ -1,6 +1,6 @@
 services:
   worker:
-    image: ghcr.io/friendlyventures/pepper-hermes:1.0.0
+    image: ghcr.io/friendlyventures/pepper-hermes:1.1.0
     environment:
       HERMES_HOST: ${HERMES_HOST:?Set the private hostname of the Hermes host}
       HERMES_USER: ${HERMES_USER:-ubuntu}

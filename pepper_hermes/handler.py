@@ -14,7 +14,8 @@ import time
 from PIL import Image, ImageOps
 
 MESSAGE_LIMIT = 4000
-JPEG_LIMIT = 393216
+PHOTO_LIMIT = 393216
+PNG = b"\x89PNG\r\n\x1a\n"
 RUNNER_PHOTO_LIMIT = 5 * 1024 * 1024
 RUNNER_TEXT_LIMIT = 65536
 FRAME_LIMIT = 8 * 1024 * 1024
@@ -39,23 +40,35 @@ def chunks(text: str) -> list[str]:
 
 
 def normalize_photo(encoded: str) -> bytes:
-    """Return a bounded upright JPEG, dropping EXIF, profiles and other metadata."""
+    """Keep visible transparency in an upright, metadata-free PNG."""
     data = base64.b64decode(encoded, validate=True)
     if len(data) > RUNNER_PHOTO_LIMIT:
         raise ValueError("oversized output")
     with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as image:
         if image.width * image.height > 16_777_216 or getattr(image, "is_animated", False):
             raise ValueError("unsupported dimensions")
-        image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
         ImageOps.exif_transpose(image, in_place=True)
         rgba = image.convert("RGBA")
-        clean = Image.new("RGB", rgba.size, "white")
-        clean.paste(rgba, mask=rgba.getchannel("A"))
+    # Convert palette and color-key transparency before resizing. Discard the
+    # source info dictionary so PNG writers cannot copy profiles or EXIF.
+    rgba.info.clear()
+    if rgba.getchannel("A").getextrema()[0] < 255:
+        # Even uncompressible 300x300 RGBA fits within the 384 KiB limit.
+        for edge in (1600, 1200, 900, 640, 480, 384, 300):
+            rgba.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            if rgba.getchannel("A").getextrema()[0] == 255:
+                raise ValueError("transparency lost during resize")
+            buf = io.BytesIO()
+            rgba.save(buf, "PNG")
+            if buf.tell() <= PHOTO_LIMIT:
+                return buf.getvalue()
+        raise ValueError("image too large")
+    clean = rgba.convert("RGB")
     for edge, quality in ((1600, 90), (1600, 75), (1200, 70), (900, 65), (640, 60)):
         clean.thumbnail((edge, edge), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         clean.save(buf, "JPEG", quality=quality, optimize=True)
-        if buf.tell() <= JPEG_LIMIT:
+        if buf.tell() <= PHOTO_LIMIT:
             return buf.getvalue()
     raise ValueError("image too large")
 
@@ -110,7 +123,7 @@ async def invoke(command: list[str], request: dict) -> dict:
             await proc.wait()
 
 
-def format_result(answer: dict) -> tuple[list[str], bytes | None]:
+def format_result(answer: dict, *, photo_png: bool = False) -> tuple[list[str], bytes | None]:
     if answer == {"error": "interrupted"}:
         return ["My session was interrupted. Please check the result before asking me to retry."], None
     text = answer.get("text")
@@ -120,6 +133,9 @@ def format_result(answer: dict) -> tuple[list[str], bytes | None]:
     if answer["photo"] is not None:
         try:
             photo = normalize_photo(answer["photo"])
+            if photo.startswith(PNG) and not photo_png:
+                photo = None
+                text += "\n\nI couldn’t send the transparent PNG. Update your Pepper node to receive it."
         except (OSError, ValueError, TypeError, Image.DecompressionBombError, SyntaxError):
             text += "\n\nI couldn’t send the image. Please ask me for a smaller JPEG or PNG."
     parts = chunks(text.strip())
@@ -197,7 +213,7 @@ class Handler:
         if event.get("kind") != "dm" or event.get("owner") is not True:
             raise ValueError("owner DM required")
         if "photo" in event:
-            if not photo or len(photo) > JPEG_LIMIT or len(photo) != event["photo"]["size"] or (
+            if not photo or len(photo) > PHOTO_LIMIT or len(photo) != event["photo"]["size"] or (
                 hashlib.sha256(photo).hexdigest() != event["photo"]["sha256"]
             ):
                 raise ValueError("missing or mismatched photo")
@@ -219,7 +235,7 @@ class Handler:
     def typing(self, event: dict) -> bool:
         return self.active == event["eventId"] and time.monotonic() >= self.typing_after
 
-    async def respond(self, event: dict) -> list[tuple[str, bytes | None]]:
+    async def respond(self, event: dict, *, photo_png: bool = False) -> list[tuple[str, bytes | None]]:
         if event.get("kind") != "dm" or event.get("owner") is not True:
             raise ValueError("owner DM required")
         key = event["eventId"]
@@ -244,7 +260,7 @@ class Handler:
                     if answer.get("error") in ("login_required", "unavailable"):
                         reason = answer["error"]
                     else:
-                        messages, image = await asyncio.to_thread(format_result, answer)
+                        messages, image = await asyncio.to_thread(format_result, answer, photo_png=photo_png)
                         parts = json.dumps(messages, ensure_ascii=False)
                         break
                 except (OSError, ValueError, RecursionError):

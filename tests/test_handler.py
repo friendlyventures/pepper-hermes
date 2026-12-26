@@ -4,13 +4,14 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import random
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from pepper_hermes.__main__ import credentials, healthy
 from pepper_hermes.handler import Handler, format_result, invoke, ssh_command
@@ -86,6 +87,46 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             output.load()
             self.assertEqual(output.format, "JPEG")
             self.assertFalse(output.getexif())
+
+    async def test_transparency_and_metadata_across_restart(self):
+        buf = io.BytesIO()
+        source = Image.new("RGBA", (3, 1))
+        pixels = [(255, 255, 255, 255), (26, 30, 46, 128), (0, 0, 0, 0)]
+        source.putdata(pixels)
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text("Comment", "private metadata")
+        source.save(buf, "PNG", pnginfo=metadata, icc_profile=b"private profile")
+        result = {"text": "Here", "photo": base64.b64encode(buf.getvalue()).decode()}
+        event = dm()
+        with patch("pepper_hermes.handler.invoke", return_value=result) as runner:
+            self.handler.accept(event, None)
+            parts = await self.handler.respond(event, photo_png=True)
+            self.handler.db.close()
+            retry = self.open()
+            retry.accept(event, None)
+            self.assertEqual(await retry.respond(event, photo_png=True), parts)
+            runner.assert_awaited_once()
+        self.assertEqual(parts[0][0], "Here")
+        with Image.open(io.BytesIO(parts[0][1])) as output:
+            self.assertEqual((output.format, output.mode), ("PNG", "RGBA"))
+            self.assertEqual(list(output.get_flattened_data()), pixels)
+            self.assertFalse(output.info)
+        messages, image = format_result(result, photo_png=False)
+        self.assertIsNone(image)
+        self.assertIn("Here", messages[0])
+        self.assertIn("PNG", messages[0])
+
+    def test_noisy_png_fits_wire_budget_and_keeps_alpha(self):
+        buf = io.BytesIO()
+        source = Image.frombytes("RGBA", (800, 600), random.Random(1).randbytes(800*600*4))
+        source.save(buf, "PNG")
+        _, raw = format_result({"text": "", "photo": base64.b64encode(buf.getvalue()).decode()},
+                               photo_png=True)
+        self.assertLessEqual(len(raw), 393216)
+        with Image.open(io.BytesIO(raw)) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertLess(image.width, source.width)
+            self.assertLess(image.getchannel("A").getextrema()[0], 255)
 
     async def test_auth_pause_retries_only_after_authorized_redelivery(self):
         event = dm()

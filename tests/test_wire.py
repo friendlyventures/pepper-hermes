@@ -91,7 +91,7 @@ class Transport(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_resumes_turn_and_replays_lost_receipt_without_retyping(self):
         release = asyncio.Event()
 
-        async def answer(event):
+        async def answer(event, *, photo_png):
             await release.wait()
             return [("Hello", None)]
 
@@ -117,6 +117,32 @@ class Transport(unittest.IsolatedAsyncioTestCase):
         await self.worker.exchange(third.stream(), EVENT, CAPS)
         self.assertEqual(third.sent, [delivered, request, dict(type="ack", **ids)])
         self.handler.respond.assert_awaited_once()
+        self.handler.complete.assert_called_once_with(EVENT)
+
+    async def test_png_requires_capability_and_replays_exact_chunks_and_digest(self):
+        buf = io.BytesIO()
+        Image.new("RGBA", (100, 100), (30, 20, 10, 127)).save(buf, "PNG", compress_level=0)
+        data = buf.getvalue()
+        self.handler.respond.return_value = [("Photo", data)]
+        ids = dict(eventId=EVENT["eventId"])
+        key = hashlib.sha256(EVENT["eventId"].encode()).hexdigest()
+        receipts = [dict(type="delivered", **ids),
+                    dict(type="photo", requestId=key, offset=wire.CHUNK),
+                    dict(type="photo", requestId=key, offset=len(data))]
+        first = Pipe(*receipts)
+        with self.assertRaises(ConnectionError):
+            await self.worker.exchange(first.stream(), EVENT, CAPS | {"photoPng"})
+        self.handler.respond.assert_awaited_once_with(EVENT, photo_png=True)
+        self.assertEqual(b"".join(base64.b64decode(f["data"]) for f in first.sent[1:3]), data)
+        self.assertEqual(first.sent[-1]["photoSha256"], hashlib.sha256(data).hexdigest())
+        old = Pipe(receipts[0])
+        with self.assertRaises(ConnectionError):
+            await self.worker.exchange(old.stream(), EVENT, CAPS)
+        self.assertEqual(old.sent, receipts[:1])
+        self.handler.complete.assert_not_called()
+        retry = Pipe(*receipts, dict(type="replied", requestId=key, **ids), dict(type="acked", **ids))
+        await self.worker.exchange(retry.stream(), EVENT, CAPS | {"photoPng"})
+        self.assertEqual(retry.sent[:-1], first.sent)
         self.handler.complete.assert_called_once_with(EVENT)
 
     async def test_store_failure_sends_no_receipt(self):
