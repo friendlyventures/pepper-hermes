@@ -12,7 +12,7 @@ Chat privately with your own Hermes Agent from Pepper. The bridge accepts only t
 
 ## Install
 
-Use a Pepper node with the `pepper/bot/1` protocol. In **Manage node → Bots**, create a dedicated bot, enable direct messages and owner alerts, select **No groups**, and leave sharing disabled. Save its worker credentials privately. Run only one consumer for a bot. To keep an existing bot, follow [Move an existing worker](#move-an-existing-worker).
+Use a Pepper node with the `pepper/bot/1` protocol. In **Manage node → Bots**, create a dedicated bot, enable direct messages and owner alerts, select **No groups**, and leave sharing disabled. Save its worker credentials privately. Run only one consumer for a bot.
 
 On the container host, extract the matching runner and example Compose file from the image.
 
@@ -25,7 +25,7 @@ mkdir -m 700 private state
 ssh-keygen -t ed25519 -N '' -f private/id_ed25519
 ```
 
-On the Hermes host, use the account that runs Hermes. Check that Python 3.11+ and `~/.local/bin/hermes` are available, with support for `chat --oneshot --query-file -` and named sessions. The bridge reads structured final results only. Text requests use `--format stream-json`. Photo requests use `--quiet --image` with the `HERMES_QUIET_TURN_REPORT_FILE` feature of Hermes Agent. Check compatibility before replacing an older worker. Transfer only `hermes_runner.py` and the **public** key to this host.
+On the Hermes host, use the account that runs Hermes. Check that Python 3.11+ and `~/.local/bin/hermes` are available, with support for `chat --oneshot --query-file -` and named sessions. The bridge reads structured final results only. Text requests use `--format stream-json`. Photo requests use `--quiet --image` with the `HERMES_QUIET_TURN_REPORT_FILE` feature of Hermes Agent. Check runner compatibility before starting the service. Transfer only `hermes_runner.py` and the **public** key to this host.
 
 ```sh
 install -d -m 700 ~/.config/pepper-hermes ~/.local/share/pepper-hermes ~/.ssh
@@ -61,12 +61,14 @@ docker compose ps
 
 For Yeet, put the connection settings directly in a private copy of `compose.yaml`. Stage it with `yeet stage pepper-hermes ./compose.yaml`, provision the two directories in the service data directory with the same ownership, then run `yeet stage pepper-hermes commit`. Keep secrets outside the Compose file and image.
 
-## Move an existing worker
+## Backup and restore
 
-1. Let pending turns finish. Stop the worker and wait for the runner to exit before copying any files. Keep the stopped originals intact.
-2. Keep the same bot, node and token. Copy the complete private and state directories, including the journal and any SQLite side files. Check the settings names above, relay list, verified host key and file ownership. Leave the stored identifiers and replies unchanged.
-3. On the Hermes host, preserve the exact session title in `~/.config/pepper-hermes/session` and copy the complete replay cache to `~/.local/state/pepper-hermes/runner` with owner-only access. Install the matching runner and point the restricted SSH command at its new path. Keep the same Hermes account.
-4. Start only the replacement worker after the node is ready. Check its health and verify one private reply. Never run two workers against the same bot or replace an active journal with an older copy.
+Let pending turns finish, stop the worker and wait for the runner to exit. Back up the following together on encrypted storage.
+
+- The complete `private/` and `state/` directories, including SQLite side files, the SSH key and the verified host key.
+- The session title in `~/.config/pepper-hermes/session` and the entire replay cache in `~/.local/state/pepper-hermes/runner` on the Hermes host.
+
+Restore these files with their original ownership and permissions for the same bot, node and Hermes account. Check the SSH host pin and the restricted runner command before starting one worker. Verify a private reply. Never overwrite acknowledged work with an older journal.
 
 ## Operate
 
