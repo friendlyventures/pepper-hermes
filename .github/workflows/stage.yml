@@ -1,0 +1,60 @@
+name: Verify and stage private worker image
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release version without the v prefix
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+jobs:
+  stage:
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the release identity and pull both platforms
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          gh api "orgs/$GITHUB_REPOSITORY_OWNER/packages/container/${GITHUB_REPOSITORY#*/}" --jq .visibility
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker buildx imagetools inspect "$image:$VERSION" --raw > index.json
+          digest=sha256:$(sha256sum index.json | cut -d' ' -f1)
+          docker buildx imagetools inspect "$image:latest" --raw | cmp index.json -
+          echo "$image:$VERSION@$digest" | tee release.txt
+          for arch in amd64 arm64; do
+            child=$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch)] | select(length==1) | .[0].digest' index.json)
+            ref="$image@$child"
+            docker pull --platform="linux/$arch" "$ref"
+            docker image inspect "$ref" | jq -e --arg rev "$revision" --arg ver "$VERSION" --arg arch "$arch" '
+              .[0] | .Architecture==$arch and .Os=="linux" and
+              .Config.Labels["org.opencontainers.image.revision"]==$rev and
+              .Config.Labels["org.opencontainers.image.version"]==$ver'
+            echo "$arch $child $(docker inspect "$ref" --format '{{.Id}}')" | tee -a release.txt
+            if [[ "$arch" == amd64 ]]; then
+              docker tag "$ref" "$image:$VERSION"
+              docker save "$image:$VERSION" | gzip -1 > worker-amd64.tar.gz
+            fi
+          done
+          sha256sum worker-amd64.tar.gz release.txt index.json > SHA256SUMS
+          cat release.txt SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-worker
+          path: |
+            release.txt
+            worker-amd64.tar.gz
+            index.json
+            SHA256SUMS
+          retention-days: 2
+          compression-level: 0
