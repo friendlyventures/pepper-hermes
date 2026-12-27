@@ -1,0 +1,44 @@
+name: Python dependency advisories
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Bound the temporary Pillow exception
+        run: |
+          python - <<'PY'
+          from datetime import date
+          from pathlib import Path
+
+          # CVE-2026-137940 requires ImageMath integer division/modulo; Pillow
+          # has no patched PyPI release yet. Review or remove by 2027-01-31.
+          if date.today() > date(2027, 1, 31):
+              raise SystemExit('Pillow exception expired')
+          if 'pillow==13.0.0' not in Path('requirements.txt').read_text().lower():
+              raise SystemExit('Review changed Pillow pin')
+          sources = [*Path('pepper_hermes').rglob('*.py'), Path('runner/hermes_runner.py')]
+          if any('ImageMath' in path.read_text() for path in sources):
+              raise SystemExit('ImageMath use requires Pillow CVE review')
+          PY
+      - name: Audit locked Python dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/pip-audit"
+          "$RUNNER_TEMP/pip-audit/bin/python" -m pip install --disable-pip-version-check pip-audit==2.10.1
+          "$RUNNER_TEMP/pip-audit/bin/pip-audit" -r requirements.txt --ignore-vuln CVE-2026-137940
