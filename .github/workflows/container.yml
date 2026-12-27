@@ -19,6 +19,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Verify ARM64 emulation and Buildx before release
+        run: |
+          docker buildx inspect --bootstrap
+          base=$(sed -n 's/^FROM //p' Dockerfile)
+          docker run --rm --platform linux/arm64 --entrypoint python "$base" \
+            -c 'import platform; assert platform.machine() == "aarch64"'
       - run: docker compose config --quiet
       - run: docker build --tag bridge:check .
       - name: Test packaged bridge and remote runner offline
@@ -43,10 +53,10 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(docker compose config --images)" = "ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}"
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
         with:
           platforms: arm64
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Authenticate to GitHub Container Registry
         env:
           GHCR_TOKEN: ${{ github.token }}
