@@ -1,6 +1,13 @@
 # Pepper for Hermes
 
-Chat privately with your own Hermes Agent from Pepper. The bridge accepts only the hosting owner's direct messages. It uses the [Pepper bot protocol](https://docs.peppermessenger.com/bots/v1/protocol.md) over Iroh. Your Hermes installation keeps its provider login, tools and conversation history.
+Message your own Hermes Agent from Pepper. This repository is the worker between a Pepper bot and an existing Hermes installation; it is neither a Pepper node nor a Hermes server. The worker accepts only the bot owner's direct messages, then runs one Hermes turn through a restricted SSH command. Hermes keeps its provider login, tools and conversation history on the Hermes host.
+
+```text
+Owner DM → Pepper node → Iroh worker → restricted SSH runner → Hermes
+          bot protocol    this repo       this repo       your agent
+```
+
+You need a Pepper node that supports the [bot protocol](https://docs.peppermessenger.com/bots/v1/protocol.md), a dedicated owner-only bot, Docker Compose on the worker host, and a Hermes Agent installation reachable over SSH. The image runs on Linux AMD64 and ARM64. You can [build and test this repository](#build-and-test) without a Pepper account or Hermes host; live delivery needs both.
 
 ## How it works
 
@@ -61,6 +68,31 @@ docker compose ps
 ```
 
 For Yeet, put the connection settings directly in a private copy of `compose.yaml`. Stage it with `yeet stage pepper-hermes ./compose.yaml`, provision the two directories in the service data directory with the same ownership, then run `yeet stage pepper-hermes commit`. Keep secrets outside the Compose file and image.
+
+## Trust boundary and limits
+
+The worker connects outward to Pepper and SSH; it exposes no public listener. It pins the Pepper node and bot identities, verifies the SSH host key, and confines the SSH key to the runner command. The Pepper node decides which message is from the hosting owner. A stolen bot token or runner key can reach the agent, whose configured tools may act on your behalf. Give that Hermes account only the access it needs, and protect `private/`, `state/` and the runner's local cache.
+
+This is a single-owner, single-bot bridge. Run one worker per bot. It does not forward group messages or guest DMs. Photo understanding requires a vision-capable Hermes setup; transparent replies require a Pepper node advertising `photoPng`. See [How it works](#how-it-works) for size and retry behavior.
+
+## Build and test
+
+From a clean checkout, use Docker with Compose and BuildKit. These are the same offline bridge and runner suites used in CI; they use synthetic input and require no credentials.
+
+```sh
+env HERMES_HOST=example.invalid docker compose config --quiet
+docker build -t pepper-hermes:check .
+for suite in tests runner; do
+  docker run --rm --network none --read-only \
+    --tmpfs /tmp:mode=1777,exec,nosuid,nodev,size=48m \
+    -v "$PWD/$suite:/suite:ro" --entrypoint python pepper-hermes:check \
+    -m unittest discover -s /suite -v
+done
+```
+
+To run your own build, point the `image` field in a private copy of [compose.yaml](compose.yaml) at `pepper-hermes:check` and follow [Install](#install). The runner copied to the Hermes host must come from the same build.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for change and review guidance. Report vulnerabilities through [SECURITY.md](SECURITY.md), not a public issue. Licensed under [Apache 2.0](LICENSE); attribution is in [NOTICE](NOTICE).
 
 ## Backup and restore
 
