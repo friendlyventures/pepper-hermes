@@ -1,6 +1,6 @@
 # Pepper for Hermes
 
-Message your own Hermes Agent from Pepper. This repository is the worker between a Pepper bot and an existing Hermes installation; it is neither a Pepper node nor a Hermes server. The worker accepts only the bot owner's direct messages, then runs one Hermes turn through a restricted SSH command. Hermes keeps its provider login, tools and conversation history on the Hermes host.
+Message your own Hermes Agent from Pepper. This repository is the worker between a Pepper bot and an existing Hermes installation; the [Pepper node and clients](https://github.com/friendlyventures/pepper-source) are separate. The worker accepts only the bot owner's direct messages, then runs one Hermes turn through a restricted SSH command. Hermes keeps its provider login, tools and conversation history on the Hermes host.
 
 ```text
 Owner DM → Pepper node → Iroh worker → restricted SSH runner → Hermes
